@@ -2,12 +2,11 @@
 
 ## Положение во Фловеоне
 
-Коннектор реализует контракт `ConnectorPlugin` из `floweon-sdk` (см. **ADR-006 — Plugin API
-contract и SDK**): lifecycle `init/start/stop/health_check/reload` + `read`/`write`, плюс
+Коннектор реализует контракт `ConnectorPlugin` из [`intelbit-floweon-sdk`](https://github.com/SvyatoslavMikhailov/intelbit-floweon-sdk): lifecycle `init/start/stop/health_check/reload` + `read`/`write`, плюс
 `subscribe` для приёма исходящих вебхуков коробки.
 
-Целевой обмен описан в **ADR-001 проекта 4-27 «Коннектор SAP и обмен с Bitrix24 через
-Фловеон»**: контрагент B24→SAP, каталог/цены/остатки SAP→B24, сделки/резервы — дорожная карта.
+Первый целевой обмен — SAP ↔ Bitrix24: контрагент B24→SAP, каталог/цены/остатки SAP→B24,
+сделки/резервы — дорожная карта.
 
 ## Слои
 
@@ -26,7 +25,7 @@ Bitrix24Connector (ConnectorPlugin)
   проходят насквозь, чтобы пресет мог дослать своё.
 - Бизнес-маппинги направлений и `UF_*` — **в пресетах** (`b24-sap`, `crm-onec`), не здесь.
 
-## Контракт ADR-006
+## Контракт плагина
 
 - Idempotent относительно retry; in-memory state между вызовами не держим.
 - Клиент открывает/закрывает `httpx.AsyncClient` на каждый запрос (acquire-on-call).
