@@ -1,0 +1,38 @@
+---
+id: intelbit.floweon.connector.bitrix24
+version: 0.1.0
+api_version: "1"
+plugin_type: connector
+name: Bitrix24 Connector
+description: >-
+  Коннектор Bitrix24 (коробка) для Интелбит.Фловеон — обмен по REST со
+  стандартными полями четырёх доменов: контрагенты, материалы и цены,
+  складские остатки, сделки.
+author: ООО Интелбит
+license: Apache-2.0
+systems:
+  - bitrix24-box
+capabilities:
+  - read
+  - write
+  - subscribe
+entities:
+  - company
+  - requisite
+  - bank_detail
+  - lead
+  - subject
+  - product
+  - product_property_sync
+  - product_by_property
+  - price
+  - store
+  - store_product
+  - store_product_sync
+  - deal
+  - deal_productrows
+config_schema_path: ../config_schema.json
+entrypoint:
+  type: python
+  module: intelbit_floweon_connector_bitrix24.connector
+  class: Bitrix24Connector
