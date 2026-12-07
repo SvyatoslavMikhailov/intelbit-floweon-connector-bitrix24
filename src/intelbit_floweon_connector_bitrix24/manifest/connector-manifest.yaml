@@ -1,6 +1,6 @@
 ---
 id: intelbit.floweon.connector.bitrix24
-version: 0.1.0
+version: 0.5.0
 api_version: "1"
 plugin_type: connector
 name: Bitrix24 Connector
@@ -31,6 +31,11 @@ entities:
   - store_product_sync
   - deal
   - deal_productrows
+  - counterparty_source
+  - deal_order_source
+  - product_sync
+  - price_sync
+  - stock_sync
 config_schema_path: ../config_schema.json
 entrypoint:
   type: python

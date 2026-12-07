@@ -59,6 +59,14 @@ class ProductProperties:
             )
         return property_field(self._aliases[alias])
 
+    def optional_field(self, alias: str) -> str | None:
+        """Поле API свойства или None, если свойство в конфиге не задано."""
+        return property_field(self._aliases[alias]) if alias in self._aliases else None
+
+    async def write(self, product_id: int, field: str, value: str, raw_old: Any) -> None:
+        """Записать свойство товара с проверкой чтением (см. `_write`)."""
+        await self._write(product_id, field, value, raw_old)
+
     async def _products(
         self, fields: list[str], filter_: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
