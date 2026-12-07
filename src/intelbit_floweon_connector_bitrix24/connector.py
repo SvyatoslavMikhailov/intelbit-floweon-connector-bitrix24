@@ -236,7 +236,12 @@ class Bitrix24Connector(ConnectorPlugin):
                 return await self.sync.product_sync(items)
             if entity == "price_sync":
                 return await self.sync.price_sync(items)
-            return await self.sync.stock_sync(items)
+            scope = data.get("scope")
+            return await self.sync.stock_sync(
+                items,
+                scope=[str(x) for x in scope] if isinstance(scope, list) else None,
+                full=_flag(data.get("full"), False),
+            )
         op = data.get("op", "add")
         fields = data.get("fields", {})
         entity_id: Any = data.get("id")

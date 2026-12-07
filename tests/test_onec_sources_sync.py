@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -272,3 +273,63 @@ async def test_set_amount_decimal_fraction(transport: httpx.ASGITransport) -> No
     assert same["op"] == "noop"
     down = await connector.stock.set_amount(1, 701, "0.1", title="t")
     assert (down["doc_type"], down["delta"]) == ("D", -0.2)
+
+
+def _row(xml_id: str, warehouse: str, on_hand: str, reserved: str = "0") -> dict[str, Any]:
+    available = str(Decimal(on_hand) - Decimal(reserved))
+    return {
+        "xml_id": xml_id,
+        "warehouse_id": warehouse,
+        "on_hand": on_hand,
+        "reserved": reserved,
+        "available": available,
+    }
+
+
+def _stock(state: dict[str, Any]) -> dict[tuple[int, int], float]:
+    return {
+        (int(s["storeId"]), int(s["productId"])): float(s["amount"]) for s in state["storeproducts"]
+    }
+
+
+class TestStockSyncScope:
+    """Выгрузка 1С не выводит нулевые пары: распроданное доводится до 0 через scope/full."""
+
+    async def test_scope_zeroes_missing_store(self, transport: httpx.ASGITransport) -> None:
+        connector = _connector(transport)
+        await connector.write("stock_sync", {"items": [_row(U1, W1, "5", "1"), _row(U1, W2, "3")]})
+        # Без scope пропавшая пара не трогается (прежнее поведение).
+        plain = await connector.write("stock_sync", {"items": [_row(U1, W1, "5", "1")]})
+        assert plain["zeroed"] == 0
+        assert _stock(await _state(transport))[(2, 701)] == 3
+        result = await connector.write(
+            "stock_sync", {"items": [_row(U1, W1, "5", "1")], "scope": [U1, U4], "_x": 1}
+        )
+        assert result["zeroed"] == 1
+        assert "обнулено 1" in result["line"]
+        assert result["without_card"] == [U4]
+        state = await _state(transport)
+        assert _stock(state)[(2, 701)] == 0
+        product = _product(state, U1)
+        assert (product["property71"]["value"], product["property72"]["value"]) == ("5", "1")
+        # Товар из scope без строк: все склады и свойства — 0.
+        empty = await connector.write("stock_sync", {"items": [], "scope": [U1]})
+        assert empty["zeroed"] == 1
+        product = _product(await _state(transport), U1)
+        assert (product["property71"]["value"], product["property72"]["value"]) == ("0", "0")
+        again = await connector.write("stock_sync", {"items": [], "scope": [U1]})
+        assert again["zeroed"] == 0
+
+    async def test_full_zeroes_products_absent_from_items(
+        self, transport: httpx.ASGITransport
+    ) -> None:
+        connector = _connector(transport)
+        await connector.write("stock_sync", {"items": [_row(U1, W1, "5"), _row(U2, W1, "4", "1")]})
+        await connector.stock.set_amount(1, 705, 9, title="t")  # товар не из 1С
+        result = await connector.write("stock_sync", {"items": [_row(U1, W1, "6")], "full": "true"})
+        assert (result["written"], result["zeroed"]) == (1, 1)
+        state = await _state(transport)
+        stock = _stock(state)
+        assert (stock[(1, 701)], stock[(1, 702)], stock[(1, 705)]) == (6, 0, 9)
+        product = _product(state, U2)
+        assert (product["property71"]["value"], product["property72"]["value"]) == ("0", "0")

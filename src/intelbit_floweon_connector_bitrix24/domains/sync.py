@@ -25,7 +25,7 @@ from intelbit_floweon_connector_bitrix24.domains.properties import (
     ProductProperties,
     property_value,
 )
-from intelbit_floweon_connector_bitrix24.domains.sources import decimal_str
+from intelbit_floweon_connector_bitrix24.domains.sources import decimal_str, is_uuid
 from intelbit_floweon_connector_bitrix24.domains.stock import StockDomain
 
 _CHUNK = 50
@@ -210,7 +210,20 @@ class CatalogSync:
 
     # --- остатки ---------------------------------------------------------- #
 
-    async def stock_sync(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+    async def stock_sync(
+        self,
+        items: list[dict[str, Any]],
+        scope: list[str] | None = None,
+        full: bool = False,
+    ) -> dict[str, Any]:
+        """Остатки по `xml_id`.
+
+        `scope` — товары, которые `items` описывают полностью: склад из `warehouse_stores`
+        без строки в `items` доводится до 0, свойства — суммы по строкам (нет строк — 0).
+        Нужен потому, что выгрузка остатков 1С не выводит пары с нулём во всех полях:
+        распроданный товар из неё пропадает. `full` — полная выгрузка: в scope входят и все
+        товары 1С (`xmlId` — UUID) с ненулевым остатком на сопоставленных складах коробки.
+        """
         on_hand_field = self._properties.optional_field("onec_on_hand")
         reserved_field = self._properties.optional_field("onec_reserved")
         extra = [f for f in (on_hand_field, reserved_field) if f]
@@ -218,13 +231,18 @@ class CatalogSync:
         for item in items:
             if _key(item):
                 by_product[_key(item)].append(item)
-        products = await self._by_xml_id(list(by_product), extra)
-        written = unchanged = 0
+        scoped = {str(x).strip() for x in scope or [] if str(x or "").strip()}
+        if full:
+            scoped |= set(by_product) | await self._stocked_xml_ids()
+        keys = list(dict.fromkeys([*by_product, *sorted(scoped - set(by_product))]))
+        products = await self._by_xml_id(keys, extra)
+        written = unchanged = zeroed = 0
         negative: list[str] = []
         unmapped: list[str] = []
         without_card: list[str] = []
-        for xml_id, rows in by_product.items():
-            name = str(rows[0].get("name") or "").strip()
+        for xml_id in keys:
+            rows = by_product.get(xml_id, [])
+            name = str(rows[0].get("name") or "").strip() if rows else ""
             product = products.get(xml_id)
             if product is None:
                 without_card.append(f"{name} ({xml_id})" if name else xml_id)
@@ -233,6 +251,7 @@ class CatalogSync:
             label = name or str(product.get("name") or xml_id)
             on_hand_sum = Decimal(0)
             reserved_sum = Decimal(0)
+            covered: set[str] = set()
             for row in rows:
                 on_hand = Decimal(decimal_str(row.get("on_hand")))
                 reserved = Decimal(decimal_str(row.get("reserved")))
@@ -244,6 +263,7 @@ class CatalogSync:
                 if not store_id:
                     unmapped.append(warehouse or "—")
                     continue
+                covered.add(str(store_id))
                 if available < 0:
                     negative.append(
                         f"{label}: склад {warehouse} доступно {decimal_str(available)} "
@@ -259,24 +279,56 @@ class CatalogSync:
                     unchanged += 1
                 else:
                     written += 1
+            if xml_id in scoped:
+                for store_id in sorted(set(self._stores.values()) - covered):
+                    if await self._zero(int(store_id), product_id, label):
+                        zeroed += 1
             for field, total in ((on_hand_field, on_hand_sum), (reserved_field, reserved_sum)):
-                if field and property_value(product.get(field)) != decimal_str(total):
+                # Пустое свойство равно нулю: ноль в пустое свойство не пишем.
+                if field and (property_value(product.get(field)) or "0") != decimal_str(total):
                     await self._properties.write(
                         product_id, field, decimal_str(total), product.get(field)
                     )
         return {
             "written": written,
             "unchanged": unchanged,
+            "zeroed": zeroed,
             "negative": negative,
             "unmapped_warehouses": _unique(unmapped),
             "without_card": _unique(without_card),
             "line": (
-                f"Остатки 1С: записано {written}, без изменений {unchanged}, "
+                f"Остатки 1С: записано {written}, обнулено {zeroed}, без изменений {unchanged}, "
                 f"отрицательный доступный остаток {len(negative)}, "
                 f"склады без соответствия {len(set(unmapped))}, "
                 f"нет карточки {len(set(without_card))}"
             ),
         }
+
+    async def _zero(self, store_id: int, product_id: int, label: str) -> bool:
+        """Довести остаток до 0, если он не 0; True — остаток изменён."""
+        rows = await self._stock.list_stock(store_id, product_id)
+        if not rows or Decimal(str(rows[0].get("amount") or 0)) == 0:
+            return False
+        await self._stock.set_amount(
+            store_id, product_id, 0, title=f"Фловеон: остаток {label}"[:255]
+        )
+        return True
+
+    async def _stocked_xml_ids(self) -> set[str]:
+        """`xml_id` товаров 1С с ненулевым остатком на сопоставленных складах коробки."""
+        product_ids: set[int] = set()
+        for store_id in sorted(set(self._stores.values())):
+            for row in await self._stock.list_stock(int(store_id)):
+                if Decimal(str(row.get("amount") or 0)) != 0:
+                    product_ids.add(int(row["product_id"]))
+        found: set[str] = set()
+        wanted = sorted(product_ids)
+        for start in range(0, len(wanted), _CHUNK):
+            chunk = wanted[start : start + _CHUNK]
+            for row in await self._catalog.list_records({"id": chunk}, ["id", "iblockId", "xmlId"]):
+                if is_uuid(row.get("xml_id")):
+                    found.add(str(row["xml_id"]).strip())
+        return found
 
 
 # Канонические ключи карточки ↔ поля API catalog.product.* (camelCase).
