@@ -24,7 +24,9 @@ from intelbit_floweon_connector_bitrix24.domains.companies import CompaniesDomai
 from intelbit_floweon_connector_bitrix24.domains.deals import DealsDomain
 from intelbit_floweon_connector_bitrix24.domains.leads import LeadsDomain
 from intelbit_floweon_connector_bitrix24.domains.properties import ProductProperties
+from intelbit_floweon_connector_bitrix24.domains.sources import SourcesDomain, parse_pairs
 from intelbit_floweon_connector_bitrix24.domains.stock import StockDomain
+from intelbit_floweon_connector_bitrix24.domains.sync import CatalogSync
 from intelbit_floweon_connector_bitrix24.webhooks import (
     Bitrix24WebhookReceiver,
     ConfigurationError,
@@ -35,13 +37,15 @@ _UPSERT_ENTITIES = frozenset({"product", "price", "store_product"})
 _PROPERTY_ENTITIES = frozenset(
     {"product_property_sync", "store_product_sync", "product_by_property"}
 )
+# Пакетная синхронизация каталога по xml_id из учётной системы.
+_XML_SYNC_ENTITIES = frozenset({"product_sync", "price_sync", "stock_sync"})
 PRODUCT_NOT_FOUND = "product_not_found"
 
 logger = logging.getLogger(__name__)
 
 _MANIFEST = PluginManifest(
     id="intelbit.floweon.connector.bitrix24",
-    version="0.4.1",
+    version="0.5.0",
     plugin_type=PluginType.CONNECTOR,
     name="Bitrix24 Connector",
     description="Коннектор Bitrix24 (CRM + Торговый каталог) для Интелбит.Фловеон",
@@ -130,6 +134,20 @@ class Bitrix24Connector(ConnectorPlugin):
             self.catalog, self.stock, dict(cfg.get("product_properties") or {})
         )
         self.webhooks = Bitrix24WebhookReceiver(cfg.get("event_secret"))
+        self.sources = SourcesDomain(
+            self._client,
+            self.companies,
+            parse_pairs(cfg.get("requisite_presets")),
+            iblock_id=cfg.get("iblock_id"),
+        )
+        self.sync = CatalogSync(
+            self._client,
+            self.catalog,
+            self.stock,
+            self.properties,
+            parse_pairs(cfg.get("warehouse_stores")),
+        )
+        self._custom_fields = _custom_fields(cfg.get("custom_fields"))
 
     # --- lifecycle (ADR-006) --------------------------------------------- #
 
@@ -161,8 +179,15 @@ class Bitrix24Connector(ConnectorPlugin):
 
         if entity == "company":
             if entity_id is not None:
-                return [await self.companies.get(entity_id)]
-            return await self.companies.list_records(filter_, select)
+                return [self._alias_in("company", await self.companies.get(entity_id))]
+            rows = await self.companies.list_records(self._alias_out("company", filter_), select)
+            return [self._alias_in("company", r) for r in rows]
+        if entity == "counterparty_source":
+            company_id = params.get("company_id", entity_id)
+            return [await self.sources.counterparty_source(str(company_id or ""))]
+        if entity == "deal_order_source":
+            deal_id = params.get("deal_id", entity_id)
+            return [await self.sources.deal_order_source(str(deal_id or ""))]
         if entity == "requisite":
             return await self.companies.list_requisites(params["company_id"])
         if entity == "bank_detail":
@@ -185,8 +210,9 @@ class Bitrix24Connector(ConnectorPlugin):
             return await self.stock.list_stock(params.get("store_id"), params.get("product_id"))
         if entity == "deal":
             if entity_id is not None:
-                return [await self.deals.get(entity_id)]
-            return await self.deals.list_records(filter_, select)
+                return [self._alias_in("deal", await self.deals.get(entity_id))]
+            rows = await self.deals.list_records(self._alias_out("deal", filter_), select)
+            return [self._alias_in("deal", r) for r in rows]
         if entity == "deal_productrows":
             return await self.deals.get_productrows(params["deal_id"])
         raise ValueError(f"Неизвестная сущность для read: {entity!r}")
@@ -204,11 +230,24 @@ class Bitrix24Connector(ConnectorPlugin):
             return await self._upsert(entity, data)
         if entity in _PROPERTY_ENTITIES:
             return await self._by_property(entity, data)
+        if entity in _XML_SYNC_ENTITIES:
+            items = [i for i in list(data.get("items") or []) if isinstance(i, dict)]
+            if entity == "product_sync":
+                return await self.sync.product_sync(items)
+            if entity == "price_sync":
+                return await self.sync.price_sync(items)
+            scope = data.get("scope")
+            return await self.sync.stock_sync(
+                items,
+                scope=[str(x) for x in scope] if isinstance(scope, list) else None,
+                full=_flag(data.get("full"), False),
+            )
         op = data.get("op", "add")
         fields = data.get("fields", {})
         entity_id: Any = data.get("id")
 
         if entity == "company":
+            fields = self._alias_out("company", fields) or {}
             return await self._crud(self.companies, op, entity_id, fields)
         if entity == "requisite":
             if op == "add":
@@ -231,6 +270,7 @@ class Bitrix24Connector(ConnectorPlugin):
                 return {"updated": await self.stock.update_stock(entity_id, fields)}
             raise ValueError(f"store_product не поддерживает op={op!r}")
         if entity == "deal":
+            fields = self._alias_out("deal", fields) or {}
             return await self._crud(self.deals, op, entity_id, fields)
         if entity == "deal_productrows":
             return {"updated": await self.deals.set_productrows(data["deal_id"], data["rows"])}
@@ -356,6 +396,20 @@ class Bitrix24Connector(ConnectorPlugin):
             )
         return int(products[0]["id"])
 
+    # --- пользовательские поля (custom_fields) ---------------------------- #
+
+    def _alias_in(self, entity: str, record: dict[str, Any]) -> dict[str, Any]:
+        """UF_* ответа → канонические имена пресета."""
+        inverse = {uf: canon for canon, uf in self._custom_fields.get(entity, {}).items()}
+        return {inverse.get(k, k): v for k, v in record.items()}
+
+    def _alias_out(self, entity: str, data: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Канонические имена пресета → UF_* для записи и фильтра."""
+        if not data:
+            return data
+        aliases = self._custom_fields.get(entity, {})
+        return {aliases.get(k, k): v for k, v in data.items()}
+
     # --- helpers ---------------------------------------------------------- #
 
     async def _crud(
@@ -381,3 +435,16 @@ class Bitrix24Connector(ConnectorPlugin):
         if op == "update":
             return {"updated": await self.catalog.update(entity_id, fields)}
         raise ValueError(f"product не поддерживает op={op!r}")
+
+
+def _custom_fields(value: Any) -> dict[str, dict[str, str]]:
+    """`custom_fields` конфига: {company|deal: {canon: UF_*}}; пустые UF пропускаются."""
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, dict[str, str]] = {}
+    for entity, aliases in value.items():
+        if isinstance(aliases, dict):
+            clean = {str(k): str(v).strip() for k, v in aliases.items() if str(v or "").strip()}
+            if clean:
+                result[str(entity)] = clean
+    return result

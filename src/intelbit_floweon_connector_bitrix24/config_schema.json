@@ -72,6 +72,30 @@
         "type": "string"
       },
       "description": "Псевдоним свойства товара пресета → код свойства инфоблока (PROPERTY_61, property61, 61); пустой код — свойство не задано"
+    },
+    "custom_fields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "description": "Пользовательские поля CRM: сущность (company, deal) → {каноническое имя пресета: UF_CRM_…}; пустое имя UF — поле не задано"
+    },
+    "requisite_presets": {
+      "type": [
+        "string",
+        "object"
+      ],
+      "description": "ID шаблона реквизита → правовая форма (legal_entity, individual_entrepreneur, individual, foreign): \"1=legal_entity,2=individual_entrepreneur\" или объект"
+    },
+    "warehouse_stores": {
+      "type": [
+        "string",
+        "object"
+      ],
+      "description": "Склад учётной системы (UUID) → ID склада коробки: \"<uuid>=1,<uuid>=2\" или объект"
     }
   }
 }

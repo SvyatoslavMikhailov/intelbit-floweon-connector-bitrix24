@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from typing import Any
 
 from intelbit_bitrix24_client import Bitrix24Client, Bitrix24Error
@@ -110,22 +111,25 @@ class StockDomain:
         return self._inventory_mode
 
     async def set_amount(
-        self, store_id: int, product_id: int, amount: float, *, title: str
+        self, store_id: int, product_id: int, amount: Decimal | float | str, *, title: str
     ) -> dict[str, Any]:
         """Довести остаток товара на складе до `amount`.
+
+        Разница считается в `Decimal` (дробные количества из учётной системы приходят
+        строками); float — только в теле запроса к API.
 
         Returns:
             `{"op": "noop"|"document"|"quantity", …}`; для документа — тип, id, разница.
         """
+        target = Decimal(str(amount))
         if not await self.inventory_mode():
-            await self._client.call(
-                "catalog.product.update", {"id": product_id, "fields": {"quantity": amount}}
-            )
+            fields = {"quantity": _number(target)}
+            await self._client.call("catalog.product.update", {"id": product_id, "fields": fields})
             return {"op": "quantity", "id": product_id}
 
         rows = await self.list_stock(store_id, product_id)
-        current = float(rows[0].get("amount") or 0) if rows else 0.0
-        delta = float(amount) - current
+        current = Decimal(str(rows[0].get("amount") or 0)) if rows else Decimal(0)
+        delta = target - current
         if delta == 0:
             return {"op": "noop", "id": rows[0]["id"] if rows else None}
 
@@ -151,7 +155,7 @@ class StockDomain:
             "docId": doc_id,
             "elementId": product_id,
             store_key: store_id,
-            "amount": abs(delta),
+            "amount": _number(abs(delta)),
         }
         if doc_type == "S":
             element["purchasingPrice"] = 0
@@ -167,4 +171,9 @@ class StockDomain:
             except Bitrix24Error:
                 logger.warning("Bitrix24: не удалён непроведённый документ %s", doc_id)
             raise
-        return {"op": "document", "doc_type": doc_type, "doc_id": doc_id, "delta": delta}
+        return {"op": "document", "doc_type": doc_type, "doc_id": doc_id, "delta": _number(delta)}
+
+
+def _number(value: Decimal) -> int | float:
+    """Число для API и JSON-ответа: целое — int (как было до Decimal), иначе float."""
+    return int(value) if value == value.to_integral_value() else float(value)

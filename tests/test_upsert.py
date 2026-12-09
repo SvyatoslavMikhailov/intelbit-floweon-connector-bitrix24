@@ -154,9 +154,10 @@ class TestExtendedMock:
     ) -> None:
         state = await _state(ext_transport)
         # 4-17-30: товары с REF (свойство 61) без кода; каталог по code пуст.
-        assert [p["id"] for p in state["products"]] == [601, 602, 603, 604]
+        # 7xx — товары набора 1С ↔ Bitrix24 (ключ xmlId, без REF).
+        assert [p["id"] for p in state["products"]] == [601, 602, 603, 604, 701, 702, 705]
         assert all("code" not in p for p in state["products"])
-        assert [s["id"] for s in state["stores"]] == [201]  # type: ignore[union-attr]
+        assert [s["id"] for s in state["stores"]] == [201, 1, 2]  # type: ignore[union-attr]
 
     async def test_product_list_filter(self, transport: httpx.ASGITransport) -> None:
         connector = _connector(transport)

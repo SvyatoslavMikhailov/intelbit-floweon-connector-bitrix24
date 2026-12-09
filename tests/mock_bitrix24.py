@@ -24,6 +24,26 @@ create_app() возвращает СВЕЖЕЕ приложение с пере�
 - `create_app(v3_scope=False)` — вебхук без scope `tasks`: v3-чат задачи отвечает
   `BITRIX_REST_V3_EXCEPTION_INSUFFICIENTSCOPEEXCEPTION`.
 `/_state` дополнительно: documents.
+
+Набор пресета 1С ↔ Bitrix24 (`create_app(extended=True)`, добавлен к данным b24-sap):
+- шаблоны реквизитов (`crm.requisite.preset.get/list`, страны — `crm.requisite.preset.countries`):
+  1 «Организация» (RU), 2 «ИП» (RU), 3 «Физлицо» (RU), 4 «Иностранная организация» (DE);
+- компании (ответственный 7):
+  21 «ООО Альфа-Тест» — реквизит 41 (шаблон 1, ИНН 7705000001, КПП 770501001, ОГРН),
+     банковский счёт 51, юридический адрес; 22 «ИП Тестов» — реквизит 42 (шаблон 2,
+     ИНН 500100000012); 23 «ООО Без реквизитов» — только пустой реквизит 43;
+  24 «Foreign Test GmbH» — реквизит 44 (шаблон 4, ИНН 123456789);
+- товары (инфоблок 14): 701 «Товар 1» (xmlId `0e000000-0000-4000-8000-000000000001`),
+  702 «Товар 2» (xmlId `…000002`), 705 «Услуга без 1С» (xmlId пуст); `…000003` и
+  `…000004` в каталоге нет — их создаёт выгрузка номенклатуры;
+- склады 1 «Склад 1» и 2 «Склад 2» (вместе с 201 b24-sap);
+- единицы (`catalog.measure.list`): 796 «шт» (по умолчанию), 166 «кг»; ставки НДС
+  (`catalog.vat.list`): 20, 10, 0, «Без НДС» (rate null);
+- сделки (стадия NEW, валюта RUB, ответственный 7):
+  401 — компания 21, строки: 701 × 2 по 1000 без скидки; 702 × 1 по 2000 со скидкой суммой
+       200 (DISCOUNT_TYPE_ID 1, DISCOUNT_RATE 10, PRICE 1800); OPPORTUNITY 3800;
+  402 — компания 21, строки 705 (не из 1С) и 701; 403 — компания 23 (без ИНН), строка 701.
+Пользовательские поля (`UF_*`) компании и сделки хранятся и отдаются как есть.
 """
 
 from __future__ import annotations
@@ -193,7 +213,162 @@ def _seed_extended() -> dict[str, Any]:
     }
     db["prices"] = {}
     db["storeproducts"] = {}
+    _seed_onec(db)
     return db
+
+
+_ONEC_UUID = "0e000000-0000-4000-8000-00000000000{}"
+
+
+def _seed_onec(db: dict[str, Any]) -> None:
+    """Данные пресета 1С ↔ Bitrix24 (см. docstring модуля)."""
+
+    def company(cid: int, title: str) -> dict[str, Any]:
+        return {"ID": str(cid), "TITLE": title, "CURRENCY_ID": "RUB", "ASSIGNED_BY_ID": "7"}
+
+    def requisite(
+        rid: int, cid: int, preset: int, inn: str | None, kpp: str | None
+    ) -> dict[str, Any]:
+        return {
+            "ID": str(rid),
+            "ENTITY_ID": str(cid),
+            "ENTITY_TYPE_ID": "4",
+            "PRESET_ID": str(preset),
+            "NAME": "Реквизит",
+            "RQ_INN": inn,
+            "RQ_KPP": kpp,
+            "RQ_OGRN": "1027705000001" if rid == 41 else None,
+        }
+
+    db["companies"].update(
+        {
+            21: company(21, "ООО Альфа-Тест"),
+            22: company(22, "ИП Тестов"),
+            23: company(23, "ООО Без реквизитов"),
+            24: company(24, "Foreign Test GmbH"),
+        }
+    )
+    db["requisites"] += [
+        requisite(41, 21, 1, "7705000001", "770501001"),
+        requisite(42, 22, 2, "500100000012", None),
+        requisite(43, 23, 1, None, None),
+        requisite(44, 24, 4, "123456789", None),
+    ]
+    db["bankdetails"].append(_bank(51, 41, "044525225", "40702810900000000051", "ПАО Банк"))
+    db["addresses"] = [
+        {
+            "TYPE_ID": "6",
+            "ENTITY_TYPE_ID": "8",
+            "ENTITY_ID": "41",
+            "ADDRESS_1": "ул. Тестовая, 1",
+            "ADDRESS_2": "офис 2",
+            "CITY": "Москва",
+            "POSTAL_CODE": "101000",
+        }
+    ]
+    for pid, name, xml in (
+        (701, "Товар 1", _ONEC_UUID.format(1)),
+        (702, "Товар 2", _ONEC_UUID.format(2)),
+        (705, "Услуга без 1С", ""),
+    ):
+        db["products"][pid] = {
+            "id": pid,
+            "iblockId": 14,
+            "name": name,
+            "xmlId": xml,
+            "active": "Y",
+            "measure": 1,
+            "vatId": 1,
+        }
+    db["stores"].update(
+        {
+            1: {"id": 1, "title": "Склад 1", "active": "Y", "address": ""},
+            2: {"id": 2, "title": "Склад 2", "active": "Y", "address": ""},
+        }
+    )
+
+    def row(rid: int, pid: int, name: str, qty: str, brutto: str, **extra: str) -> dict[str, Any]:
+        return {
+            "ID": str(rid),
+            "PRODUCT_ID": str(pid),
+            "PRODUCT_NAME": name,
+            "QUANTITY": qty,
+            "PRICE_BRUTTO": brutto,
+            "PRICE": extra.get("PRICE", brutto),
+            "DISCOUNT_TYPE_ID": extra.get("DISCOUNT_TYPE_ID", "2"),
+            "DISCOUNT_RATE": extra.get("DISCOUNT_RATE", "0"),
+            "DISCOUNT_SUM": extra.get("DISCOUNT_SUM", "0"),
+            "TAX_RATE": "20",
+            "TAX_INCLUDED": "Y",
+            "MEASURE_CODE": "796",
+        }
+
+    def deal(did: int, cid: int, opportunity: str) -> dict[str, Any]:
+        return {
+            "ID": str(did),
+            "TITLE": f"Сделка {did}",
+            "STAGE_ID": "NEW",
+            "CATEGORY_ID": "0",
+            "COMPANY_ID": str(cid),
+            "ASSIGNED_BY_ID": "7",
+            "CURRENCY_ID": "RUB",
+            "OPPORTUNITY": opportunity,
+        }
+
+    db["deals"].update(
+        {
+            401: deal(401, 21, "3800.00"),
+            402: deal(402, 21, "1500.00"),
+            403: deal(403, 23, "1000.00"),
+        }
+    )
+    db["deal_rows"].update(
+        {
+            401: [
+                row(901, 701, "Товар 1", "2", "1000"),
+                row(
+                    902,
+                    702,
+                    "Товар 2",
+                    "1",
+                    "2000",
+                    PRICE="1800",
+                    DISCOUNT_TYPE_ID="1",
+                    DISCOUNT_RATE="10",
+                    DISCOUNT_SUM="200",
+                ),
+            ],
+            402: [
+                row(903, 705, "Услуга без 1С", "1", "500"),
+                row(904, 701, "Товар 1", "1", "1000"),
+            ],
+            403: [row(905, 701, "Товар 1", "1", "1000")],
+        }
+    )
+
+
+_REQUISITE_PRESETS = [
+    {"ID": "1", "NAME": "Организация", "COUNTRY_ID": "1", "ENTITY_TYPE_ID": "8"},
+    {"ID": "2", "NAME": "ИП", "COUNTRY_ID": "1", "ENTITY_TYPE_ID": "8"},
+    {"ID": "3", "NAME": "Физлицо", "COUNTRY_ID": "1", "ENTITY_TYPE_ID": "8"},
+    {"ID": "4", "NAME": "Иностранная организация", "COUNTRY_ID": "122", "ENTITY_TYPE_ID": "8"},
+]
+_COUNTRIES = [
+    {"ID": 1, "CODE": "RU", "TITLE": "Россия"},
+    {"ID": 4, "CODE": "BY", "TITLE": "Беларусь"},
+    {"ID": 6, "CODE": "KZ", "TITLE": "Казахстан"},
+    {"ID": 122, "CODE": "DE", "TITLE": "Германия"},
+]
+_MEASURES = [
+    {"id": 1, "code": 796, "measureTitle": "Штука", "symbol": "шт", "isDefault": "Y"},
+    {"id": 2, "code": 166, "measureTitle": "Килограмм", "symbol": "кг", "isDefault": "N"},
+]
+_VATS = [
+    {"id": 1, "name": "НДС 20%", "rate": 20.0, "active": "Y"},
+    {"id": 2, "name": "НДС 10%", "rate": 10.0, "active": "Y"},
+    {"id": 3, "name": "НДС 0%", "rate": 0.0, "active": "Y"},
+    {"id": 4, "name": "Без НДС", "rate": None, "active": "Y"},
+]
 
 
 # Стадии лидов: семантика — как в crm.status.list коробки (SEMANTICS S/F, пусто — в работе).
@@ -269,11 +444,13 @@ def _match(items: Iterable[dict[str, Any]], filter_: Any) -> list[dict[str, Any]
     def plain(value: Any) -> Any:
         return value.get("value") if isinstance(value, dict) else value
 
-    return [
-        item
-        for item in items
-        if all(str(plain(item.get(key))) == str(value) for key, value in filter_.items())
-    ]
+    def same(item_value: Any, value: Any) -> bool:
+        value = _listish(value)
+        if isinstance(value, list):  # массив в фильтре — «одно из» (IN), как в коробке
+            return str(plain(item_value)) in {str(v) for v in value}
+        return str(plain(item_value)) == str(value)
+
+    return [item for item in items if all(same(item.get(k), v) for k, v in filter_.items())]
 
 
 def _listish(value: Any) -> Any:
@@ -379,6 +556,29 @@ def create_app(
             if not found:
                 raise _BoxError("NOT_FOUND", "Not found")
             return {"result": found[0]}
+
+        # --- шаблоны реквизитов и адреса ---------------------------------- #
+        if method == "crm.requisite.preset.list":
+            return _envelope(_REQUISITE_PRESETS, len(_REQUISITE_PRESETS), None)
+        if method == "crm.requisite.preset.get":
+            found = [p for p in _REQUISITE_PRESETS if p["ID"] == str(params["id"])]
+            if not found:
+                raise _BoxError("NOT_FOUND", "Not found")
+            return {"result": found[0]}
+        if method == "crm.requisite.preset.countries":
+            return {"result": _COUNTRIES}
+        if method == "crm.address.list":
+            items = _match(db.get("addresses", []), params.get("filter"))
+            page, nxt = _paginate(items, start)
+            return _envelope(page, len(items), nxt)
+
+        # --- справочники каталога ------------------------------------------- #
+        if method == "catalog.measure.list":
+            return _wrapped({"measures": _MEASURES}, len(_MEASURES), None)
+        if method == "catalog.vat.list":
+            return _wrapped({"vats": _VATS}, len(_VATS), None)
+        if method == "catalog.product.offer.list":
+            return _wrapped({"offers": []}, 0, None)
 
         # --- банковские реквизиты, лиды, стадии (4-17-30) -------------------- #
         if method == "crm.requisite.bankdetail.list":
