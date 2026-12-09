@@ -8,7 +8,7 @@ from intelbit_floweon_connector_bitrix24.webhooks import (
     WebhookValidationError,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "Bitrix24Connector",
