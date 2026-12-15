@@ -51,7 +51,7 @@ uv run pytest          # -m contract для contract-тестов
 ## Зависимости (git-теги в `[tool.uv.sources]`)
 
 - `intelbit-bitrix24-client` (тег `v0.3.0`) — REST-клиент Bitrix24.
-- `intelbit-floweon-sdk` (тег `v0.3.1`) — `floweon_sdk` (`ConnectorPlugin`, manifest).
+- `intelbit-floweon-sdk` (тег `v0.4.0`) — `floweon_sdk` (`ConnectorPlugin`, manifest).
 
 ---
 

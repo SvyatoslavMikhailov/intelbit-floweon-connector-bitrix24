@@ -45,6 +45,16 @@ def _create(**extra: Any) -> dict[str, Any]:
     }
 
 
+async def test_health_unconfigured_blocked() -> None:
+    notifier = Bitrix24TasksNotifier(
+        {"webhook_base_url": ""}, _transport=httpx.ASGITransport(app=create_app())
+    )
+    health = await notifier.health_check()
+    assert health.healthy is False
+    assert health.level == "blocked"
+    assert [r["code"] for r in health.reasons] == ["not_configured"]
+
+
 class TestCreate:
     async def test_task_fields(self) -> None:
         transport = httpx.ASGITransport(app=create_app())
@@ -103,7 +113,9 @@ class TestComment:
         (message,) = state["task_chat"]
         assert message["task_id"] == int(created["external_id"])
         assert message["text"] == bbcode.escape_chat("Повторилось [b]3[/b] раза")
-        assert (await notifier.health_check()).message == ""
+        health = await notifier.health_check()
+        assert health.message == ""
+        assert health.level == "ok"
 
     async def test_forum_fallback_without_v3(self) -> None:
         transport = httpx.ASGITransport(app=create_app(v3_enabled=False))
@@ -117,6 +129,8 @@ class TestComment:
         assert state["task_forum"] == [{"task_id": int(created["external_id"]), "text": "x"}]
         health = await notifier.health_check()
         assert health.healthy is True
+        assert health.level == "warning"
+        assert [r["code"] for r in health.reasons] == ["comments_forum"]
         assert health.message == "comments_channel=forum (портал без REST v3)"
 
     async def test_forum_fallback_without_tasks_scope(
@@ -134,6 +148,7 @@ class TestComment:
         assert len(state["task_forum"]) == 1
         health = await notifier.health_check()
         assert health.message == "comments_channel=forum (у вебхука нет scope tasks)"
+        assert health.level == "warning"
         assert "нет scope tasks" in caplog.text
 
 

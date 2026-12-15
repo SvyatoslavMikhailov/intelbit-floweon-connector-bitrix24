@@ -162,11 +162,18 @@ class Bitrix24Connector(ConnectorPlugin):
         """Соединения не держим между вызовами — освобождать нечего."""
 
     async def health_check(self) -> PluginHealth:
-        configured = bool(self.config.get("webhook_base_url"))
-        return PluginHealth(
-            healthy=configured,
-            message="" if configured else "webhook_base_url не задан",
-        )
+        """Вердикт по конфигу: без `webhook_base_url` — `blocked`, иначе `ok`.
+
+        Портал не опрашивается: у клиента таймаут и повторы больше бюджета проверки ядра.
+        """
+        if not self.config.get("webhook_base_url"):
+            return PluginHealth(
+                healthy=False,
+                message="webhook_base_url не задан",
+                level="blocked",
+                reasons=[{"code": "not_configured", "message": "webhook_base_url не задан"}],
+            )
+        return PluginHealth(healthy=True, message="", level="ok")
 
     # --- read / write (ConnectorPlugin) ---------------------------------- #
 
