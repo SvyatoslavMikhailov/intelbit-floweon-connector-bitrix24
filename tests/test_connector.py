@@ -28,6 +28,8 @@ async def test_lifecycle(connector: Bitrix24Connector) -> None:
     await connector.start()
     health = await connector.health_check()
     assert health.healthy is True
+    assert health.level == "ok"
+    assert health.reasons == []
     await connector.stop()
 
 
@@ -38,7 +40,9 @@ async def test_health_unconfigured() -> None:
     )
     health = await connector.health_check()
     assert health.healthy is False
+    assert health.level == "blocked"
     assert "webhook_base_url" in health.message
+    assert [r["code"] for r in health.reasons] == ["not_configured"]
 
 
 async def test_init_rebuilds_from_context(transport: httpx.ASGITransport) -> None:

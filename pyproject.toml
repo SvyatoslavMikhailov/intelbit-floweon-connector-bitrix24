@@ -44,7 +44,7 @@ Repository = "https://github.com/SvyatoslavMikhailov/intelbit-floweon-connector-
 
 [tool.uv.sources]
 intelbit-bitrix24-client = { git = "https://github.com/SvyatoslavMikhailov/intelbit-bitrix24-client", tag = "v0.3.0" }
-intelbit-floweon-sdk = { git = "https://github.com/SvyatoslavMikhailov/intelbit-floweon-sdk", tag = "v0.3.1" }
+intelbit-floweon-sdk = { git = "https://github.com/SvyatoslavMikhailov/intelbit-floweon-sdk", tag = "v0.4.0" }
 
 [tool.ruff]
 line-length = 100

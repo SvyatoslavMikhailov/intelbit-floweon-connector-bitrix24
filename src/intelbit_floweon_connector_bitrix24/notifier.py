@@ -98,15 +98,28 @@ class Bitrix24TasksNotifier(NotifierPlugin):
         """Соединения не держим между вызовами."""
 
     async def health_check(self) -> PluginHealth:
-        configured = bool(self.config.get("webhook_base_url"))
-        if not configured:
-            return PluginHealth(healthy=False, message="webhook_base_url не задан")
+        if not self.config.get("webhook_base_url"):
+            return PluginHealth(
+                healthy=False,
+                message="webhook_base_url не задан",
+                level="blocked",
+                reasons=[{"code": "not_configured", "message": "webhook_base_url не задан"}],
+            )
         if self._comments_channel == "forum":
             # Комментарии уходят в форум задачи — человек в задаче их не видит.
             return PluginHealth(
-                healthy=True, message=f"comments_channel=forum ({self._forum_reason})"
+                healthy=True,
+                message=f"comments_channel=forum ({self._forum_reason})",
+                level="warning",
+                reasons=[
+                    {
+                        "code": "comments_forum",
+                        "message": "комментарии уходят в форум задачи, в интерфейсе "
+                        f"задачи их не видно: {self._forum_reason}",
+                    }
+                ],
             )
-        return PluginHealth(healthy=True, message="")
+        return PluginHealth(healthy=True, message="", level="ok")
 
     # ------------------------------------------------------------------ #
 
