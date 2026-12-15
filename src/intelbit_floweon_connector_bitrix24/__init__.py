@@ -1,5 +1,6 @@
 """Коннектор Bitrix24 (CRM + Торговый каталог) для Интелбит.Фловеон."""
 
+from intelbit_floweon_connector_bitrix24._version import __version__
 from intelbit_floweon_connector_bitrix24.connector import Bitrix24Connector
 from intelbit_floweon_connector_bitrix24.notifier import Bitrix24TasksNotifier
 from intelbit_floweon_connector_bitrix24.webhooks import (
@@ -8,12 +9,11 @@ from intelbit_floweon_connector_bitrix24.webhooks import (
     WebhookValidationError,
 )
 
-__version__ = "0.6.0"
-
 __all__ = [
     "Bitrix24Connector",
     "Bitrix24TasksNotifier",
     "Bitrix24WebhookReceiver",
     "ConfigurationError",
     "WebhookValidationError",
+    "__version__",
 ]

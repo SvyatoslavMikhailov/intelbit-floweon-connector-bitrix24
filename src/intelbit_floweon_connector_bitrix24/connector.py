@@ -19,6 +19,7 @@ from floweon_sdk import ConnectorPlugin, PluginManifest, PluginType
 from floweon_sdk.connector import PluginContext, PluginHealth
 from intelbit_bitrix24_client import Bitrix24Client
 
+from intelbit_floweon_connector_bitrix24._version import __version__
 from intelbit_floweon_connector_bitrix24.domains.catalog import CatalogDomain
 from intelbit_floweon_connector_bitrix24.domains.companies import CompaniesDomain
 from intelbit_floweon_connector_bitrix24.domains.deals import DealsDomain
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 _MANIFEST = PluginManifest(
     id="intelbit.floweon.connector.bitrix24",
-    version="0.5.0",
+    version=__version__,
     plugin_type=PluginType.CONNECTOR,
     name="Bitrix24 Connector",
     description="Коннектор Bitrix24 (CRM + Торговый каталог) для Интелбит.Фловеон",

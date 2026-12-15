@@ -32,13 +32,14 @@ from floweon_sdk.connector import PluginHealth
 from floweon_sdk.notifier import Notification, NotifierPlugin, NotifyResult
 from intelbit_bitrix24_client import Bitrix24Client, Bitrix24Error, bbcode
 
+from intelbit_floweon_connector_bitrix24._version import __version__
 from intelbit_floweon_connector_bitrix24.connector import _resolve_tls
 
 logger = logging.getLogger(__name__)
 
 _MANIFEST = PluginManifest(
     id="intelbit.notifier.bitrix24_tasks",
-    version="0.5.0",
+    version=__version__,
     plugin_type=PluginType.NOTIFIER,
     name="Bitrix24 Tasks Notifier",
     description="Уведомления Интелбит.Фловеон задачами и сообщениями Bitrix24",
