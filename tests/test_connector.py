@@ -131,3 +131,20 @@ async def test_init_without_secret_fails_closed(transport: httpx.ASGITransport) 
     connector = make_connector(transport)
     with pytest.raises(ConfigurationError):
         await connector.init(PluginContext({"webhook_base_url": MOCK_BASE}))
+
+
+def test_manifest_versions_match_package() -> None:
+    """Версия манифестов плагинов и YAML-манифеста — та же, что у пакета (в 0.6.0 отстала)."""
+    from pathlib import Path
+
+    import yaml
+
+    from intelbit_floweon_connector_bitrix24 import __version__
+    from intelbit_floweon_connector_bitrix24.notifier import _MANIFEST as NOTIFIER_MANIFEST
+
+    assert _MANIFEST.version == __version__
+    assert NOTIFIER_MANIFEST.version == __version__
+    path = Path(__file__).parents[1] / (
+        "src/intelbit_floweon_connector_bitrix24/manifest/connector-manifest.yaml"
+    )
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["version"] == __version__
