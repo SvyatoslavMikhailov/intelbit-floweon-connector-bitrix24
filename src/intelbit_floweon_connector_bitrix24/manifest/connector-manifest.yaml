@@ -1,6 +1,6 @@
 ---
 id: intelbit.floweon.connector.bitrix24
-version: 0.6.1
+version: 0.6.2
 api_version: "1"
 plugin_type: connector
 name: Bitrix24 Connector
