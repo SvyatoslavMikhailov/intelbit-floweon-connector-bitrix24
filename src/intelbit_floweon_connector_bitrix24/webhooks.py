@@ -5,6 +5,10 @@
     event=ONCRMDEALUPDATE&data[FIELDS][ID]=42&ts=1700000000
     &auth[application_token]=TOKEN&auth[domain]=portal.bitrix24.ru
 
+`ts` — в секундах: две правки одной сущности в одну секунду дают одинаковые тела. Модуль
+коробки `intelbit.floweon` (0.1.2+) добавляет `floweon_event_id` — уникальный ID события,
+одинаковый при повторе доставки; без него такие правки не различить.
+
 Каталог/остатки надёжных событий не имеют → синхронизация pull (по расписанию
 в пресете). Здесь — company/deal/contact/lead и реквизиты (requisite, bankdetail).
 """
@@ -12,8 +16,12 @@
 from __future__ import annotations
 
 import hmac
+import re
 from typing import Any
 from urllib.parse import parse_qsl
+
+# ID события от модуля коробки; иное значение не используем (ключ — по ts).
+_EVENT_ID_RE = re.compile(r"[A-Za-z0-9-]{8,64}")
 
 # Событие коробки → (каноническая сущность, действие).
 _EVENT_MAP: dict[str, tuple[str, str]] = {
@@ -86,14 +94,18 @@ class Bitrix24WebhookReceiver:
         data = parsed.get("data")
         fields = data.get("FIELDS", {}) if isinstance(data, dict) else {}
         entity_id = str(fields.get("ID", ""))
-        ts = str(parsed.get("ts", ""))
+        key = f"bitrix24:{event_name}:{entity_id}:{parsed.get('ts', '')}"
+        # Непригодный ID — не отказ: на 4xx отправитель не повторяет, событие пропало бы.
+        event_id = parsed.get("floweon_event_id")
+        if isinstance(event_id, str) and _EVENT_ID_RE.fullmatch(event_id):
+            key = f"{key}:{event_id}"
 
         return {
             "event": event_name,
             "entity": entity,
             "action": action,
             "entity_id": entity_id,
-            "idempotency_key": f"bitrix24:{event_name}:{entity_id}:{ts}",
+            "idempotency_key": key,
             "raw": parsed,
         }
 
