@@ -108,6 +108,19 @@ def test_missing_token_rejected() -> None:
         receiver.parse_event(body)
 
 
+def test_secret_not_in_event() -> None:
+    # Событие целиком ложится в базу шины — секрета вебхука в нём быть не должно.
+    secret = "super-secret-token-value"
+    receiver = Bitrix24WebhookReceiver(secret)
+    event = receiver.parse_event(_body("ONCRMDEALUPDATE", "7", token=secret))
+    assert secret not in repr(event)
+    assert event["raw"] == {
+        "event": "ONCRMDEALUPDATE",
+        "data": {"FIELDS": {"ID": "7"}},
+        "ts": "1700000000",
+    }
+
+
 def test_secret_not_leaked_in_errors() -> None:
     secret = "super-secret-token-value"
     receiver = Bitrix24WebhookReceiver(secret)

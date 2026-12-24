@@ -106,7 +106,8 @@ class Bitrix24WebhookReceiver:
             "action": action,
             "entity_id": entity_id,
             "idempotency_key": key,
-            "raw": parsed,
+            # Ядро хранит событие в базе: auth (application_token, токены доступа) не отдаём.
+            "raw": {name: value for name, value in parsed.items() if name != "auth"},
         }
 
     def _verify_secret(self, parsed: dict[str, Any]) -> None:
